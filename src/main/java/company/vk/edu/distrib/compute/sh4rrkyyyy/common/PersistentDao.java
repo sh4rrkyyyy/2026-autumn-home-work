@@ -15,6 +15,7 @@ public class PersistentDao<T> implements Dao<T> {
     private final Map<String, T> shortToLongLinks = new ConcurrentHashMap<>();
     private final Serializer<T> serializer;
     private final Path log;
+    private final DataOutputStream out;
     private final ReentrantLock writeLock = new ReentrantLock();
 
     public PersistentDao(String file, Serializer<T> serializer) throws IOException {
@@ -25,6 +26,8 @@ public class PersistentDao<T> implements Dao<T> {
         }
         log.toFile().deleteOnExit();
         restore();
+        this.out = new DataOutputStream(new BufferedOutputStream(
+                Files.newOutputStream(log, StandardOpenOption.APPEND)));
     }
 
     @Override
@@ -66,19 +69,21 @@ public class PersistentDao<T> implements Dao<T> {
 
     @Override
     public void close() throws IOException {
-        // Nothing to do: log file is removed via deleteOnExit
+        writeLock.lock();
+        try {
+            out.close();
+        } finally {
+            writeLock.unlock();
+        }
     }
 
     private void append(String key, T value, boolean isPut) throws IOException {
-        try (DataOutputStream out = new DataOutputStream(
-                new BufferedOutputStream(
-                        Files.newOutputStream(log, StandardOpenOption.APPEND)))) {
-            out.writeBoolean(isPut);
-            out.writeUTF(key);
-            if (isPut) {
-                serializer.write(out, value);
-            }
+        out.writeBoolean(isPut);
+        out.writeUTF(key);
+        if (isPut) {
+            serializer.write(out, value);
         }
+        out.flush();
     }
 
     private void restore() throws IOException {
